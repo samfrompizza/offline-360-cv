@@ -1,104 +1,30 @@
-# Drone Panorama MVP (classic branch)
+# Offline 360 CV
 
-Минимальный офлайн-пайплайн для поиска маленьких ярких дронов на панорамном видео.
+A Python and OpenCV baseline for detecting and tracking small moving objects in panoramic recordings. It processes an input video and writes an annotated copy and frame-by-frame tracks with object IDs.
 
-## Что делает проект теперь
+The detector combines an adaptive background model with motion and color cues. The tracker associates detections across frames and filters out near-static tracks, such as reflections or features that persist on stationary gates.
 
-- читает видео `.mov` / `.mp4`;
-- использует только **classical**-детекцию без YOLO;
-- ищет небольшие движущиеся яркие/насыщенные объекты на фоне неподвижных ворот;
-- строит простой фон через exponential moving average и умеет **быстрее забывать прошлые кадры**;
-- выполняет простое межкадровое отслеживание объектов;
-- умеет опционально включать **простой cone filter** по ожидаемой позиции дрона;
-- помечает почти неподвижные объекты как `static`;
-- отбрасывает статичные треки, чтобы уменьшить ложные срабатывания на воротах;
-- сохраняет:
-  - annotated video;
-  - JSON с `track_id` по кадрам.
+## Run
 
-## Почему это подходит для панорамного видео с дронами
+From the repository root, with a local `.mov` or `.mp4` recording:
 
-В таких видео дроны очень маленькие, быстрые и контрастные, а цветные ворота статичны. Поэтому текущий пайплайн использует три идеи:
-
-1. **Classical motion + color baseline** ищет именно небольшие движущиеся яркие объекты.
-2. **Background EMA** сравнивает кадр с фоном и обновляет фон с настраиваемой скоростью. Это помогает уменьшить шлейф после пролёта дрона.
-3. **Static filter + optional cone filter** дополнительно уменьшают ложные совпадения на неподвижных воротах и при пересечениях траекторий.
-
-## Установка
-
-### WSL / Ubuntu
-```bash
+```sh
 python3 -m venv .venv
 source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
+python scripts/run_inference.py --video /path/to/recording.mp4 --output-dir outputs
 ```
 
-## Запуск inference
+- `outputs/*_annotated.mp4` contains the video overlay with bounding boxes and track IDs.
+- `outputs/*_tracks.json` contains the frame-by-frame tracks.
 
-Базовый запуск:
+Tune the detector and tracker in [`configs/inference.yaml`](configs/inference.yaml). The CLI also accepts `--background-alpha` to adjust the adaptation rate and `--use-cone-filter` or `--disable-cone-filter` to override the tracker’s predicted-position filter.
 
-```bash
-python scripts/run_inference.py --video data/raw/1.mov
-```
+## Code
 
-Включить простой cone filter:
+- [`src/detector.py`](src/detector.py) combines the input cues and applies non-maximum suppression.
+- [`src/tracker.py`](src/tracker.py) associates detections using overlap and center distance.
+- [`src/postprocess.py`](src/postprocess.py) filters tracks that show little motion.
+- [`scripts/run_inference.py`](scripts/run_inference.py) connects the detector, tracker and exporters.
 
-```bash
-python scripts/run_inference.py --video data/raw/1.mov --use-cone-filter
-```
-
-Ускорить забывание старых кадров:
-
-```bash
-python scripts/run_inference.py --video data/raw/1.mov --background-alpha 0.5
-```
-
-Принудительно выключить cone filter, даже если он включён в конфиге:
-
-```bash
-python scripts/run_inference.py --video data/raw/1.mov --disable-cone-filter
-```
-
-Результаты будут сохранены в `outputs/`:
-
-- `*_annotated.mp4` — видео с bbox и `track_id`;
-- `*_tracks.json` — JSON по кадрам.
-
-## Конфиг inference
-
-Параметры лежат в `configs/inference.yaml`.
-
-Ключевые настройки:
-
-- `classical.background_alpha`: скорость обновления фона. Чем больше значение, тем быстрее алгоритм забывает старые кадры и тем меньше шлейф;
-- `classical.morph_kernel_size`: размер морфологического ядра;
-- `classical.dilate_iterations`: дополнительное расширение motion mask; по умолчанию выключено, чтобы не раздувать след;
-- `tracker.max_missed_frames`: сколько кадров трек может прожить без подтверждения;
-- `tracker.use_cone_filter`: включает простой фильтр ожидаемой позиции;
-- `tracker.cone_*`: параметры конуса ожидаемой позиции.
-
-## Структура
-
-- `scripts/run_inference.py` — основной CLI для классической детекции, трекинга и сохранения результатов.
-- `src/detector.py` — classical detector и NMS.
-- `src/tracker.py` — простой трекер по IoU + расстоянию центра с опциональным cone filter.
-- `src/postprocess.py` — фильтр полезных движущихся треков.
-- `src/visualize.py` — отрисовка и сохранение JSON.
-- `src/video_io.py` — чтение/запись видео.
-- `scripts/extract_frames.py` — сбор кадров для ручного анализа.
-
-## Что было удалено из ветки classic
-
-Из репозитория убраны:
-
-- YOLO inference;
-- tile-based разбиение кадра;
-- train/export-заготовки под YOLO;
-- зависимость `ultralytics`.
-
-## Ограничения MVP
-
-- Классический метод всё ещё чувствителен к motion blur и сильным изменениям освещения.
-- При большом количестве дронов одновременно простой cone filter может иногда ошибаться, но он намеренно оставлен очень лёгким и опциональным.
-- Трекер по-прежнему MVP-уровня и не претендует на research-grade качество.
+This is an offline baseline. Motion blur, large lighting changes and crossings between nearby objects can affect the output.
